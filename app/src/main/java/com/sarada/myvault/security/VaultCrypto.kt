@@ -1,0 +1,130 @@
+package com.sarada.myvault.security
+
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.params.Argon2Parameters
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+object VaultCrypto {
+    private const val SALT_BYTES = 16
+    private const val NONCE_BYTES = 12
+    private const val KEY_BYTES = 32
+    private const val MEMORY_KIB = 65_536
+    private const val ITERATIONS = 3
+    private const val PARALLELISM = 1
+    private const val BACKUP_AAD = "MYVAULT_BACKUP_V1"
+    private const val LOCAL_AAD = "MYVAULT_LOCAL_V1"
+    private const val SECRET_AAD = "MYVAULT_RECOVERY_SECRET_V1"
+    private val random = SecureRandom()
+
+    fun randomSalt(): ByteArray = ByteArray(SALT_BYTES).also(random::nextBytes)
+
+    fun newRecoveryPhrase(): String {
+        val bytes = ByteArray(32).also(random::nextBytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun deriveKey(passphrase: String, salt: ByteArray): ByteArray {
+        require(passphrase.length >= 16) { "Use a recovery phrase with at least 16 characters." }
+        require(salt.size == SALT_BYTES) { "Invalid salt." }
+        val parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+            .withSalt(salt)
+            .withMemoryAsKB(MEMORY_KIB)
+            .withIterations(ITERATIONS)
+            .withParallelism(PARALLELISM)
+            .build()
+        val generator = Argon2BytesGenerator()
+        generator.init(parameters)
+        return ByteArray(KEY_BYTES).also { generator.generateBytes(passphrase.toCharArray(), it) }
+    }
+
+    fun verifier(key: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal("MYVAULT_MASTER_CHECK_V1".toByteArray(Charsets.UTF_8))
+    }
+
+    fun constantTimeEquals(first: ByteArray, second: ByteArray): Boolean =
+        MessageDigest.isEqual(first, second)
+
+    fun encryptLocal(plain: ByteArray, key: ByteArray): ByteArray =
+        encryptRaw(plain, key, LOCAL_AAD.toByteArray(Charsets.UTF_8))
+
+    fun decryptLocal(blob: ByteArray, key: ByteArray): ByteArray =
+        decryptRaw(blob, key, LOCAL_AAD.toByteArray(Charsets.UTF_8))
+
+    fun encryptSecret(plain: ByteArray, key: ByteArray): ByteArray =
+        encryptRaw(plain, key, SECRET_AAD.toByteArray(Charsets.UTF_8))
+
+    fun decryptSecret(blob: ByteArray, key: ByteArray): ByteArray =
+        decryptRaw(blob, key, SECRET_AAD.toByteArray(Charsets.UTF_8))
+
+    fun encryptBackup(plain: ByteArray, recoveryPhrase: String): ByteArray {
+        val salt = randomSalt()
+        val key = deriveKey(recoveryPhrase, salt)
+        val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(BACKUP_AAD.toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(plain)
+        return JSONObject()
+            .put("format", "MYVAULT_PVAULT")
+            .put("version", 1)
+            .put("kdf", "Argon2id")
+            .put("memoryKiB", MEMORY_KIB)
+            .put("iterations", ITERATIONS)
+            .put("parallelism", PARALLELISM)
+            .put("salt", Base64.getEncoder().encodeToString(salt))
+            .put("nonce", Base64.getEncoder().encodeToString(nonce))
+            .put("ciphertext", Base64.getEncoder().encodeToString(ciphertext))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    fun decryptBackup(blob: ByteArray, recoveryPhrase: String): ByteArray {
+        require(blob.size in 64..(25 * 1024 * 1024)) { "Invalid backup file size." }
+        val envelope = JSONObject(blob.toString(Charsets.UTF_8))
+        require(envelope.optString("format") == "MYVAULT_PVAULT") { "This is not a MY VAULT backup." }
+        require(envelope.optInt("version") == 1) { "Unsupported backup version." }
+        require(envelope.optString("kdf") == "Argon2id") { "Unsupported backup key derivation." }
+        // Parameters are fixed by the format. Never trust attacker-controlled KDF cost values.
+        val salt = Base64.getDecoder().decode(envelope.getString("salt"))
+        val nonce = Base64.getDecoder().decode(envelope.getString("nonce"))
+        val ciphertext = Base64.getDecoder().decode(envelope.getString("ciphertext"))
+        require(salt.size == SALT_BYTES && nonce.size == NONCE_BYTES) { "Invalid backup metadata." }
+        require(ciphertext.size <= 20 * 1024 * 1024) { "Backup payload is too large." }
+        val key = deriveKey(recoveryPhrase, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(BACKUP_AAD.toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun encryptRaw(plain: ByteArray, key: ByteArray, aad: ByteArray): ByteArray {
+        require(key.size == KEY_BYTES) { "Invalid encryption key." }
+        val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(plain)
+        return nonce + encrypted
+    }
+
+    private fun decryptRaw(blob: ByteArray, key: ByteArray, aad: ByteArray): ByteArray {
+        require(blob.size >= NONCE_BYTES + 16) { "Encrypted data is incomplete." }
+        require(key.size == KEY_BYTES) { "Invalid encryption key." }
+        val nonce = blob.copyOfRange(0, NONCE_BYTES)
+        val encrypted = blob.copyOfRange(NONCE_BYTES, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        return cipher.doFinal(encrypted)
+    }
+}
