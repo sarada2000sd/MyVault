@@ -14,7 +14,7 @@ A local-first personal vault for storing bank account details, card details, web
 - Optional fingerprint unlock using a biometric-authenticated Android Keystore AES key. Master-password unlock remains available.
 - Encrypted `.pvault` backups using Argon2id + AES-256-GCM, import/restore, and a single rolling backup file in a user-selected Documents folder.
 - No Internet permission, cloud account, analytics or remote service.
-- Android screenshot protection and Android backup/transfer exclusion.
+- Android screenshot protection, 60-second background auto-lock, and Android backup/transfer exclusion.
 
 ## Build
 
