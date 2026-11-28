@@ -191,7 +191,7 @@ class VaultRepository(private val context: Context) {
         return try {
             val blob = biometricFile.readBytes()
             val key = cipher.doFinal(blob.copyOfRange(12, blob.size))
-            require(key.size == 32)
+            require(key.size == 64)
             val plain = VaultCrypto.decryptLocal(dataFile.readBytes(), key)
             val loaded = VaultJson.decode(plain)
             activeKey?.fill(0)

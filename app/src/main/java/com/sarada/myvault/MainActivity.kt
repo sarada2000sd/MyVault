@@ -40,10 +40,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sarada.myvault.data.VaultEntry
 import com.sarada.myvault.data.VaultRepository
 import com.sarada.myvault.security.PasswordGenerator
 import com.sarada.myvault.security.VaultCrypto
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.crypto.Cipher
@@ -206,6 +210,37 @@ private fun MyVaultApp() {
     var revealDetails by remember { mutableStateOf(false) }
     var backupOk by remember { mutableStateOf(false) }
     var backupMessage by remember { mutableStateOf("No backup folder selected") }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, screen, showRecovery) {
+        var pendingLock: Job? = null
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (screen == "vault" && !showRecovery) {
+                        pendingLock?.cancel()
+                        pendingLock = scope.launch {
+                            delay(60_000)
+                            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                repository.lock()
+                                entries = emptyList()
+                                selected = null
+                                editorCategory = null
+                                screen = "lock"
+                            }
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_START -> pendingLock?.cancel()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            pendingLock?.cancel()
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -238,7 +273,7 @@ private fun MyVaultApp() {
     }
     fun copyText(label: String, value: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clipLabel = "MY VAULT " + label
+        val clipLabel = "MY VAULT " + label + " " + java.util.UUID.randomUUID()
         clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, value))
         scope.launch { snackbar.showSnackbar(label + " copied successfully") }
         scope.launch {
@@ -925,6 +960,7 @@ private fun SettingsScreen(
             if (biometricEnabled) onDisableBiometric() else onEnableBiometric()
         }
         SettingsRow(Icons.Default.Key, "Change master password", "Update the password used to unlock this vault") { showChange = true }
+        SettingsRow(Icons.Default.Timer, "Automatic lock", "Locks the vault after 60 seconds in the background") {}
         SettingsRow(Icons.Default.Lock, "Lock vault now", "Clear the unlocked session") { onLock() }
         Spacer(Modifier.height(8.dp))
         Text("Privacy", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)

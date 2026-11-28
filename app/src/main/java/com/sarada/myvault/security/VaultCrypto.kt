@@ -14,7 +14,8 @@ import javax.crypto.spec.SecretKeySpec
 object VaultCrypto {
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
-    private const val KEY_BYTES = 32
+    private const val DERIVED_KEY_BYTES = 64
+    private const val AES_KEY_BYTES = 32
     private const val MEMORY_KIB = 65_536
     private const val ITERATIONS = 3
     private const val PARALLELISM = 1
@@ -31,7 +32,7 @@ object VaultCrypto {
     }
 
     fun deriveKey(passphrase: String, salt: ByteArray): ByteArray {
-        require(passphrase.length >= 16) { "Use a recovery phrase with at least 16 characters." }
+        require(passphrase.length >= 10) { "Use a password with at least 10 characters." }
         require(salt.size == SALT_BYTES) { "Invalid salt." }
         val parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
             .withVersion(Argon2Parameters.ARGON2_VERSION_13)
@@ -42,12 +43,14 @@ object VaultCrypto {
             .build()
         val generator = Argon2BytesGenerator()
         generator.init(parameters)
-        return ByteArray(KEY_BYTES).also { generator.generateBytes(passphrase.toCharArray(), it) }
+        return ByteArray(DERIVED_KEY_BYTES).also { generator.generateBytes(passphrase.toCharArray(), it) }
     }
 
     fun verifier(key: ByteArray): ByteArray {
+        require(key.size == DERIVED_KEY_BYTES) { "Invalid derived key material." }
+        val verifierKey = key.copyOfRange(AES_KEY_BYTES, DERIVED_KEY_BYTES)
         val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        mac.init(SecretKeySpec(verifierKey, "HmacSHA256"))
         return mac.doFinal("MYVAULT_MASTER_CHECK_V1".toByteArray(Charsets.UTF_8))
     }
 
@@ -55,23 +58,23 @@ object VaultCrypto {
         MessageDigest.isEqual(first, second)
 
     fun encryptLocal(plain: ByteArray, key: ByteArray): ByteArray =
-        encryptRaw(plain, key, LOCAL_AAD.toByteArray(Charsets.UTF_8))
+        encryptRaw(plain, aesKey(key), LOCAL_AAD.toByteArray(Charsets.UTF_8))
 
     fun decryptLocal(blob: ByteArray, key: ByteArray): ByteArray =
-        decryptRaw(blob, key, LOCAL_AAD.toByteArray(Charsets.UTF_8))
+        decryptRaw(blob, aesKey(key), LOCAL_AAD.toByteArray(Charsets.UTF_8))
 
     fun encryptSecret(plain: ByteArray, key: ByteArray): ByteArray =
-        encryptRaw(plain, key, SECRET_AAD.toByteArray(Charsets.UTF_8))
+        encryptRaw(plain, aesKey(key), SECRET_AAD.toByteArray(Charsets.UTF_8))
 
     fun decryptSecret(blob: ByteArray, key: ByteArray): ByteArray =
-        decryptRaw(blob, key, SECRET_AAD.toByteArray(Charsets.UTF_8))
+        decryptRaw(blob, aesKey(key), SECRET_AAD.toByteArray(Charsets.UTF_8))
 
     fun encryptBackup(plain: ByteArray, recoveryPhrase: String): ByteArray {
         val salt = randomSalt()
         val key = deriveKey(recoveryPhrase, salt)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey(key), "AES"), GCMParameterSpec(128, nonce))
         cipher.updateAAD(BACKUP_AAD.toByteArray(Charsets.UTF_8))
         val ciphertext = cipher.doFinal(plain)
         return JSONObject()
@@ -102,13 +105,18 @@ object VaultCrypto {
         require(ciphertext.size <= 20 * 1024 * 1024) { "Backup payload is too large." }
         val key = deriveKey(recoveryPhrase, salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey(key), "AES"), GCMParameterSpec(128, nonce))
         cipher.updateAAD(BACKUP_AAD.toByteArray(Charsets.UTF_8))
         return cipher.doFinal(ciphertext)
     }
 
+    private fun aesKey(derivedKey: ByteArray): ByteArray {
+        require(derivedKey.size == DERIVED_KEY_BYTES) { "Invalid derived key material." }
+        return derivedKey.copyOfRange(0, AES_KEY_BYTES)
+    }
+
     private fun encryptRaw(plain: ByteArray, key: ByteArray, aad: ByteArray): ByteArray {
-        require(key.size == KEY_BYTES) { "Invalid encryption key." }
+        require(key.size == AES_KEY_BYTES) { "Invalid AES key." }
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
@@ -119,7 +127,7 @@ object VaultCrypto {
 
     private fun decryptRaw(blob: ByteArray, key: ByteArray, aad: ByteArray): ByteArray {
         require(blob.size >= NONCE_BYTES + 16) { "Encrypted data is incomplete." }
-        require(key.size == KEY_BYTES) { "Invalid encryption key." }
+        require(key.size == AES_KEY_BYTES) { "Invalid AES key." }
         val nonce = blob.copyOfRange(0, NONCE_BYTES)
         val encrypted = blob.copyOfRange(NONCE_BYTES, blob.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
