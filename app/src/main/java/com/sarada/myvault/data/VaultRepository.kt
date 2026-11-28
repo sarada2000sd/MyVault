@@ -249,7 +249,7 @@ class VaultRepository(private val context: Context) {
         val finalName = "MyVault_Backup.pvault"
         tree.findFile(tempName)?.delete()
         val temp = tree.createFile("application/octet-stream", tempName) ?: return false
-        try {
+        return try {
             context.contentResolver.openOutputStream(temp.uri, "wt")?.use {
                 it.write(bytes)
                 it.flush()
