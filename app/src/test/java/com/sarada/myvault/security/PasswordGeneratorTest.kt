@@ -6,25 +6,56 @@ import org.junit.Test
 
 class PasswordGeneratorTest {
     @Test
-    fun defaultPasswordUsesRequestedPattern() {
+    fun generatesExactlyTheRequestedCharacterCounts() {
+        val options = PasswordOptions(
+            uppercaseCount = 3,
+            lowercaseCount = 7,
+            numberCount = 4,
+            symbolCount = 2,
+            symbols = "@#"
+        )
         repeat(100) {
-            val password = PasswordGenerator.generate()
-            assertEquals(12, password.length)
-            assertTrue(password[0] in "@#$%&*!?_+-=")
-            assertTrue(password[1].isUpperCase())
-            assertTrue(password[2].isLowerCase())
-            assertTrue(password[3].isDigit())
+            val password = PasswordGenerator.generate(options)
+            assertEquals(16, password.length)
+            assertEquals(3, password.count { it in "ABCDEFGHJKLMNPQRSTUVWXYZ" })
+            assertEquals(7, password.count { it in "abcdefghijkmnopqrstuvwxyz" })
+            assertEquals(4, password.count { it in "23456789" })
+            assertEquals(2, password.count { it in "@#" })
         }
     }
 
     @Test
-    fun supportsConfiguredLength() {
-        assertEquals(8, PasswordGenerator.generate(8).length)
-        assertEquals(32, PasswordGenerator.generate(32).length)
+    fun supportsSymbolsAndCanExcludeAmbiguousCharacters() {
+        val options = PasswordOptions(0, 8, 0, 2, symbols = "!_", excludeAmbiguous = true)
+        repeat(50) {
+            val password = PasswordGenerator.generate(options)
+            assertEquals(10, password.length)
+            assertTrue(password.all { it !in "0O1lI" })
+            assertTrue(password.count { it in "!_" } == 2)
+        }
+    }
+
+    @Test
+    fun zeroCountsAreAllowedForDisabledCharacterTypes() {
+        val password = PasswordGenerator.generate(
+            PasswordOptions(0, 8, 0, 0, symbolCount = 0)
+        )
+        assertEquals(8, password.length)
+        assertTrue(password.all { it.isLowerCase() })
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsTooShortPassword() {
-        PasswordGenerator.generate(7)
+    fun rejectsPasswordsShorterThanFourCharacters() {
+        PasswordGenerator.generate(PasswordOptions(1, 1, 1, 0))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsPasswordsLongerThan64Characters() {
+        PasswordGenerator.generate(PasswordOptions(16, 16, 16, 17))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun requiresSymbolsWhenSymbolCountIsPositive() {
+        PasswordGenerator.generate(PasswordOptions(0, 8, 0, 2, symbols = ""))
     }
 }
