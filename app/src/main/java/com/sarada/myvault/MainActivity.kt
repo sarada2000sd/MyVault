@@ -583,7 +583,7 @@ private fun SetupPinScreen(
     ) {
         KeyLogo(82)
         Spacer(Modifier.height(18.dp))
-        Text("MY VAULT", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        Text("My Vault", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         Text("Your private space", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(30.dp))
         Text(if (step == 0) "Create a 4-digit PIN" else "Confirm your PIN", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -647,7 +647,7 @@ private fun PinLockScreen(
     ) {
         KeyLogo(82)
         Spacer(Modifier.height(18.dp))
-        Text("MY VAULT", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        Text("My Vault", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         Text("Welcome back", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(28.dp))
         Text("Enter your PIN", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -929,7 +929,7 @@ private fun HomeScreen(
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("MY VAULT", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                Text("My Vault", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
                 Text("Your details, neatly secured.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
             IconButton(onClick = onOpenSettings) {
@@ -1429,7 +1429,7 @@ private fun SettingsOverlay(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(if (page == "main") "Settings" else settingsTitle(page), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                Text("MY VAULT", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, letterSpacing = 1.sp)
+                                Text("My Vault", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, letterSpacing = 1.sp)
                             }
                             IconButton(onClick = onClose) { Icon(Icons.Default.Close, null) }
                         }
@@ -1542,7 +1542,7 @@ private fun SettingsOverlay(
                                         SettingsInfoRow(Icons.Default.WifiOff, "Offline by design", "No network permission, cloud account or analytics.")
                                     }
                                     "about" -> {
-                                        SettingsInfoRow(Icons.Default.Shield, "MY VAULT", "Version 2.0.0")
+                                        SettingsInfoRow(Icons.Default.Shield, "My Vault", "Version 2.0.0")
                                         SettingsInfoRow(Icons.Default.PhoneAndroid, "Local-first", "Your vault is stored encrypted on this device.")
                                         SettingsInfoRow(Icons.Default.Lock, "Encryption", "AES-256-GCM local storage and Argon2id encrypted backups.")
                                     }
@@ -1688,7 +1688,7 @@ private fun KeyLogo(size: Int) {
             .background(AccentYellow),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Default.Key, "MY VAULT", tint = Color(0xFF101010), modifier = Modifier.size((size * .62f).dp))
+        Icon(Icons.Default.Key, "My Vault", tint = Color(0xFF101010), modifier = Modifier.size((size * .62f).dp))
     }
 }
 
