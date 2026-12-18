@@ -1452,7 +1452,7 @@ private fun SettingsOverlay(
                                     "main" -> {
                                         SettingsCategoryRow(Icons.Default.Shield, "Security", "PIN, auto-lock and device protection") { page = "security" }
                                         SettingsCategoryRow(Icons.Default.Palette, "Appearance", "System, OLED dark or light theme") { page = "appearance" }
-                                        SettingsCategoryRow(Icons.Default.Database, "Backup & Restore", "Manage encrypted .pvault backups") { page = "backup" }
+                                        SettingsCategoryRow(Icons.Default.FolderOpen, "Backup & Restore", "Manage encrypted .pvault backups") { page = "backup" }
                                         SettingsCategoryRow(Icons.Default.VisibilityOff, "Privacy", "Clipboard and screen protection") { page = "privacy" }
                                         SettingsCategoryRow(Icons.Default.Info, "About", "Version and app details") { page = "about" }
                                         Spacer(Modifier.height(8.dp))
