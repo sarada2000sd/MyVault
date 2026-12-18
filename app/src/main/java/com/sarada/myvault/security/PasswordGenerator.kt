@@ -39,8 +39,8 @@ object PasswordGenerator {
         repeat(options.uppercaseCount) { chars += upper[random.nextInt(upper.length)] }
         repeat(options.lowercaseCount) { chars += lower[random.nextInt(lower.length)] }
         repeat(options.numberCount) { chars += digits[random.nextInt(digits.length)] }
-        val symbolPool = options.symbols.distinct()
-        repeat(options.symbolCount) { chars += symbolPool[random.nextInt(symbolPool.length)] }
+        val symbolPool = options.symbols.toSet().toList()
+        repeat(options.symbolCount) { chars.add(symbolPool[random.nextInt(symbolPool.size)]) }
 
         // Fisher–Yates over the whole password: no character type is fixed at the start.
         for (index in chars.lastIndex downTo 1) {
