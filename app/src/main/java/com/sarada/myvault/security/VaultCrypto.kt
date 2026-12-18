@@ -49,7 +49,7 @@ object VaultCrypto {
         return try {
             ByteArray(32).also { generator.generateBytes(chars, it) }
         } finally {
-            chars.fill('\\u0000')
+            chars.fill('\u0000')
         }
     }
 
