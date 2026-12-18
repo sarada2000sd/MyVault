@@ -26,6 +26,35 @@ object VaultCrypto {
 
     fun randomSalt(): ByteArray = ByteArray(SALT_BYTES).also(random::nextBytes)
 
+    /**
+     * Derives PIN material for a per-installation Keystore wrapper.
+     * The returned bytes are never stored; Android Keystore HMAC makes offline PIN
+     * verification from copied app files impractical.
+     */
+    fun derivePinMaterial(pin: String, salt: ByteArray): ByteArray {
+        require(pin.length == 4 && pin.all { it in '0'..'9' }) {
+            "PIN must contain exactly four digits."
+        }
+        require(salt.size == SALT_BYTES) { "Invalid PIN salt." }
+        val parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+            .withSalt(salt)
+            .withMemoryAsKB(16_384)
+            .withIterations(2)
+            .withParallelism(1)
+            .build()
+        val generator = Argon2BytesGenerator()
+        generator.init(parameters)
+        val chars = pin.toCharArray()
+        return try {
+            ByteArray(32).also { generator.generateBytes(chars, it) }
+        } finally {
+            chars.fill('\\u0000')
+        }
+    }
+
+    fun newLocalVaultKey(): ByteArray = ByteArray(DERIVED_KEY_BYTES).also(random::nextBytes)
+
     fun newRecoveryPhrase(): String {
         val bytes = ByteArray(32).also(random::nextBytes)
         return bytes.joinToString("") { "%02x".format(it) }
