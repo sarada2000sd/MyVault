@@ -1,26 +1,37 @@
 # MY VAULT — Android
 
-A local-first personal vault for storing bank account details, card details, website/app logins, email accounts, Wi-Fi credentials, and secure notes.
+A local-first personal vault for bank account details, payment cards, website/app logins, email accounts, Wi-Fi credentials and secure notes.
 
-## Current implementation
+## Version 2.0.0
 
 - Kotlin + Jetpack Compose Android application (min SDK 26).
-- Dark premium interface with a yellow, borderless key launcher mark.
-- Category-based records. Only fields that are filled are shown on the details screen.
-- Manual editing of every supported field.
-- Individual copy controls with a bottom success message and best-effort clipboard clearing after 30 seconds.
-- Built-in password generator using a cryptographically secure random source. The default pattern starts with special, uppercase, lowercase, and numeric characters.
-- Local vault data encrypted with AES-256-GCM. Master-password keys are derived with Argon2id.
-- Optional fingerprint unlock using a biometric-authenticated Android Keystore AES key. Master-password unlock remains available.
-- Encrypted `.pvault` backups using Argon2id + AES-256-GCM, import/restore, and a single rolling backup file in a user-selected Documents folder.
-- No Internet permission, cloud account, analytics or remote service.
-- Android screenshot protection, 60-second background auto-lock, and Android backup/transfer exclusion.
+- Four-digit PIN-only app unlock. No master-password login and no fingerprint login.
+- PIN wrapper is bound to an Android Keystore HMAC key and a per-installation Argon2id derivation.
+- Local vault contents remain encrypted using AES-256-GCM.
+- The encrypted `.pvault` backup envelope is still **format version 1** and continues to use Argon2id + AES-256-GCM. Its JSON envelope and VaultJson schema have not been changed.
+- Restore an encrypted `.pvault` backup with its recovery phrase to set or replace the four-digit PIN.
+- Five incorrect PIN attempts trigger a temporary lockout, with increasing delays on repeated lockout rounds.
+- Custom password generator: choose exact uppercase, lowercase, number and symbol counts; select the permitted symbols; optionally exclude ambiguous characters.
+- Animated PIN keypad and settings overlay; Follow phone, OLED black and Light themes.
+- Auto-lock options, clipboard clearing, encrypted backup folder selection and restore.
+- Category-based records, detail masking, edit/delete and individual copy controls.
+- Screen capture protection, offline by design, no cloud account, analytics or network permission.
+
+## Important update and recovery note
+
+Version 1 stored the local vault key behind the old master password. Version 2 removes that login method. When upgrading an existing version 1 installation, the app opens the recovery screen instead of asking for a master password. Import the existing `.pvault` backup and enter the recovery phrase saved when the vault was created; only after the backup is successfully verified will the new PIN-based local vault files replace the old local files.
+
+Keep a separate copy of both the encrypted `.pvault` file and its recovery phrase. The backup file alone cannot be decrypted. If you have not saved the recovery phrase, do not uninstall or clear the old app data before recovering your vault.
+
+The same `.pvault` version 1 backup format is used after the update. Existing backup files are not converted to a new format. The new local PIN wrapper is device-bound; after reinstalling the app or restoring on a new device, use the encrypted backup and recovery phrase to establish a new four-digit PIN.
+
+A four-digit PIN is for convenient local app access, not a replacement for the high-entropy backup recovery phrase. The PIN is combined with a device-bound Android Keystore key so a copied metadata file alone does not provide an offline PIN verifier. A rooted or compromised device, a compromised active session, or a device-level attack can still expose data.
 
 ## Build
 
-The GitHub Actions workflow at `.github/workflows/android.yml` runs JVM unit tests, assembles the debug APK, and uploads it as an Actions artifact.
+The GitHub Actions workflow at `.github/workflows/android.yml` runs JVM unit tests, assembles the debug APK and uploads it as an Actions artifact.
 
-You can also build locally with JDK 17 and Gradle 8.9:
+Build locally with JDK 17 and Gradle 8.9:
 
 ```sh
 gradle testDebugUnitTest
@@ -31,22 +42,18 @@ APK output:
 
 `app/build/outputs/apk/debug/app-debug.apk`
 
-## First run and backup
+## First run
 
-1. Create a unique master password of at least 10 characters.
-2. Save the generated 64-character recovery phrase somewhere separate and secure.
-3. Open Settings and choose a writable folder, such as Documents/MyVault.
-4. The app creates `MyVault_Backup.pvault` and updates it after changes.
-5. To restore after reinstalling, choose the backup file and enter its recovery phrase. Set a new master password for the new installation.
+1. Create and confirm a four-digit PIN.
+2. Save the recovery phrase shown on first launch.
+3. Open Settings → Backup & Restore and choose a writable backup folder.
+4. MY VAULT creates or updates `MyVault_Backup.pvault` after vault changes.
+5. If the PIN is forgotten, choose **Forgot PIN?**, select the encrypted backup, enter the recovery phrase and set a new PIN.
 
-The backup file contains encrypted content, not readable credentials. Keep an independent copy of the backup and recovery phrase. If both are lost, the vault cannot be recovered.
+## Security reminders
 
-## Important security notes
-
-This project is an initial implementation, not a professionally audited password manager. No application can guarantee 100% security. Do not enter real banking credentials until you have reviewed the source, tested the build on your device, and are comfortable with the threat model. Rooted or malware-infected devices, unlocked sessions, keyboards, clipboard consumers, physical access, and weak master passwords remain risks.
-
-The recovery phrase is highly sensitive. Anyone who has both the encrypted backup file and the recovery phrase can restore the vault. The app intentionally has no plaintext TXT export.
-
-Payment-card PIN storage is optional and highly sensitive. Avoid storing PINs where possible. Never store CVV or OTP values.
-
-The app does not log in to banks or change bank passwords automatically. The generator only creates a candidate password; you must change it with the bank and then save the new value in MY VAULT.
+- Keep the recovery phrase private and separate from the backup file. Anyone with both can restore the vault.
+- The app does not log in to banks or change passwords automatically.
+- Avoid storing payment-card PINs. Never store CVV or OTP values.
+- Clipboard clearing is best-effort; other apps or keyboards may observe copied content.
+- This project has not undergone a professional security audit. Do not treat it as a guarantee of protection against rooted or compromised devices.
