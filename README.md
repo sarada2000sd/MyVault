@@ -1,4 +1,4 @@
-# MY VAULT — Android
+# My Vault — Android
 
 A local-first personal vault for bank account details, payment cards, website/app logins, email accounts, Wi-Fi credentials and secure notes.
 
@@ -47,7 +47,7 @@ APK output:
 1. Create and confirm a four-digit PIN.
 2. Save the recovery phrase shown on first launch.
 3. Open Settings → Backup & Restore and choose a writable backup folder.
-4. MY VAULT creates or updates `MyVault_Backup.pvault` after vault changes.
+4. My Vault creates or updates `MyVault_Backup.pvault` after vault changes.
 5. If the PIN is forgotten, choose **Forgot PIN?**, select the encrypted backup, enter the recovery phrase and set a new PIN.
 
 ## Security reminders
