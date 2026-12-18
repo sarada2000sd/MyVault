@@ -3,26 +3,36 @@ package com.sarada.myvault
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
-import androidx.fragment.app.FragmentActivity
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -32,143 +42,48 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sarada.myvault.data.VaultEntry
 import com.sarada.myvault.data.VaultRepository
 import com.sarada.myvault.security.PasswordGenerator
+import com.sarada.myvault.security.PasswordOptions
 import com.sarada.myvault.security.VaultCrypto
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import javax.crypto.Cipher
+import java.io.ByteArrayOutputStream
 
-private val Ink = Color(0xFF10151D)
-private val Panel = Color(0xFF192330)
-private val Panel2 = Color(0xFF202D3C)
-private val Yellow = Color(0xFFFFD43B)
-private val Teal = Color(0xFF65D6BA)
-private val Muted = Color(0xFF9CAABA)
-private val White = Color(0xFFF4F7FA)
-private val Danger = Color(0xFFFF7777)
+private val AccentYellow = Color(0xFFFFD43B)
+private val AccentTeal = Color(0xFF62CDB0)
+private val DangerRed = Color(0xFFE45F67)
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        window.statusBarColor = android.graphics.Color.rgb(16, 21, 29)
-        window.navigationBarColor = android.graphics.Color.rgb(16, 21, 29)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        setContent { VaultTheme { MyVaultApp() } }
+        setContent { MyVaultApp() }
     }
 }
 
-
-private fun startBiometricSetup(
-    context: Context,
-    repository: VaultRepository,
-    snackbar: SnackbarHostState,
-    scope: kotlinx.coroutines.CoroutineScope
-) {
-    val activity = context as? FragmentActivity ?: return
-    if (BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS) {
-        scope.launch { snackbar.showSnackbar("A strong fingerprint or biometric lock is not available on this device.") }
-        return
-    }
-    try {
-        val cipher = repository.prepareBiometricSetupCipher()
-        val prompt = BiometricPrompt(
-            activity,
-            ContextCompat.getMainExecutor(context),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    try {
-                        val authorized = result.cryptoObject?.cipher ?: error("Biometric authorization did not return a cipher.")
-                        repository.finishBiometricSetup(authorized)
-                        scope.launch { snackbar.showSnackbar("Fingerprint unlock enabled") }
-                    } catch (error: Exception) {
-                        scope.launch { snackbar.showSnackbar(error.message ?: "Could not enable fingerprint unlock") }
-                    }
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    scope.launch { snackbar.showSnackbar(errString.toString()) }
-                }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Enable MY VAULT fingerprint unlock")
-            .setSubtitle("Authenticate to protect the vault encryption key")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancel")
-            .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-    } catch (error: Exception) {
-        scope.launch { snackbar.showSnackbar(error.message ?: "Fingerprint setup failed") }
-    }
-}
-
-private fun startBiometricUnlock(
-    context: Context,
-    repository: VaultRepository,
-    snackbar: SnackbarHostState,
-    scope: kotlinx.coroutines.CoroutineScope,
-    onUnlocked: () -> Unit
-) {
-    val activity = context as? FragmentActivity ?: return
-    try {
-        val cipher = repository.prepareBiometricUnlockCipher()
-        val prompt = BiometricPrompt(
-            activity,
-            ContextCompat.getMainExecutor(context),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val authorized = result.cryptoObject?.cipher
-                    if (authorized != null && repository.unlockWithBiometric(authorized)) {
-                        onUnlocked()
-                    } else {
-                        scope.launch { snackbar.showSnackbar("Fingerprint unlock failed. Use your master password.") }
-                    }
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    scope.launch { snackbar.showSnackbar(errString.toString()) }
-                }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock MY VAULT")
-            .setSubtitle("Use your registered fingerprint")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancel")
-            .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-    } catch (error: Exception) {
-        scope.launch { snackbar.showSnackbar(error.message ?: "Fingerprint unlock unavailable. Use your master password.") }
-    }
-}
-
-@Composable
-private fun VaultTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Yellow, onPrimary = Ink, secondary = Teal,
-            background = Ink, surface = Panel, surfaceVariant = Panel2,
-            onBackground = White, onSurface = White, onSurfaceVariant = Muted,
-            error = Danger
-        ),
-        content = content
-    )
-}
-
-private data class CategorySpec(val name: String, val description: String, val icon: ImageVector)
+private data class CategorySpec(val name: String, val description: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 private val categories = listOf(
     CategorySpec("Bank Account", "Bank accounts and online banking", Icons.Default.AccountBalance),
@@ -188,29 +103,229 @@ private val fieldSets = mapOf(
     "Secure Notes" to listOf("notes")
 )
 
+@Composable
+private fun MyVaultTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val scheme = if (dark) {
+        darkColorScheme(
+            primary = AccentYellow,
+            onPrimary = Color(0xFF101010),
+            secondary = AccentTeal,
+            background = Color.Black,
+            surface = Color(0xFF101010),
+            surfaceVariant = Color(0xFF1D1D1D),
+            onBackground = Color(0xFFF5F5F5),
+            onSurface = Color(0xFFF5F5F5),
+            onSurfaceVariant = Color(0xFFAAAAAA),
+            error = DangerRed
+        )
+    } else {
+        lightColorScheme(
+            primary = AccentYellow,
+            onPrimary = Color(0xFF101010),
+            secondary = Color(0xFF14745D),
+            background = Color(0xFFF5F5F5),
+            surface = Color.White,
+            surfaceVariant = Color(0xFFEAEAEA),
+            onBackground = Color(0xFF161616),
+            onSurface = Color(0xFF161616),
+            onSurfaceVariant = Color(0xFF666666),
+            error = DangerRed
+        )
+    }
+    MaterialTheme(colorScheme = scheme, typography = Typography(), content = content)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MyVaultApp() {
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val repository = remember { VaultRepository(context) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var screen by remember { mutableStateOf(if (repository.hasVault()) "lock" else "setup") }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var themeMode by remember { mutableStateOf(repository.themeMode()) }
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        "oled" -> true
+        "light" -> false
+        else -> systemDark
+    }
+
+    var screen by remember {
+        mutableStateOf(
+            when {
+                repository.hasPinVault() -> "lock"
+                repository.hasLegacyVault() -> "legacyRecovery"
+                else -> "setup"
+            }
+        )
+    }
     var entries by remember { mutableStateOf(emptyList<VaultEntry>()) }
     var selected by remember { mutableStateOf<VaultEntry?>(null) }
     var editorCategory by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf("Home") }
     var query by remember { mutableStateOf("") }
-    var master by remember { mutableStateOf("") }
     var restoreData by remember { mutableStateOf<ByteArray?>(null) }
-    var setupRecovery by remember { mutableStateOf("") }
+    var backupFileName by remember { mutableStateOf("") }
+    var recoveryPhrase by remember { mutableStateOf("") }
     var showRecovery by remember { mutableStateOf(false) }
     var recoveryAcknowledged by remember { mutableStateOf(false) }
-    var showDelete by remember { mutableStateOf(false) }
-    var revealDetails by remember { mutableStateOf(false) }
-    var backupOk by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var backupMessage by remember { mutableStateOf("No backup folder selected") }
-    val lifecycleOwner = LocalLifecycleOwner.current
+    var backupOk by remember { mutableStateOf(false) }
+    var revealDetails by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<VaultEntry?>(null) }
+    var lockoutRefresh by remember { mutableIntStateOf(0) }
+
+    SideEffect {
+        activity?.window?.let { window ->
+            val barColor = if (dark) android.graphics.Color.BLACK else android.graphics.Color.rgb(245, 245, 245)
+            window.statusBarColor = barColor
+            window.navigationBarColor = barColor
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+            WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = !dark
+            WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    fun refreshEntries() {
+        entries = repository.entries()
+    }
+
+    fun updateBackupStatus() {
+        backupOk = repository.backupToSavedFolder()
+        backupMessage = if (backupOk) {
+            "Encrypted backup updated and verified"
+        } else {
+            "Saved on this device · no backup folder selected"
+        }
+    }
+
+    fun copyText(label: String, value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipLabel = "MY VAULT " + label + " " + java.util.UUID.randomUUID()
+        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, value))
+        scope.launch { snackbar.showSnackbar(label + " copied") }
+        val seconds = repository.clipboardClearSeconds()
+        if (seconds > 0) {
+            scope.launch {
+                delay(seconds * 1000L)
+                if (clipboard.primaryClipDescription?.label == clipLabel) {
+                    clipboard.clearPrimaryClip()
+                }
+            }
+        }
+    }
+
+    fun lockVault() {
+        repository.lock()
+        entries = emptyList()
+        selected = null
+        editorCategory = null
+        revealDetails = false
+        activeTab = "Home"
+        screen = "lock"
+    }
+
+    fun handleUnlock(pin: String) {
+        val remaining = repository.pinLockoutRemainingMillis()
+        if (remaining > 0) {
+            scope.launch { snackbar.showSnackbar("Try again in " + ((remaining + 999) / 1000) + " seconds.") }
+            return
+        }
+        if (repository.unlock(pin)) {
+            refreshEntries()
+            screen = "vault"
+            activeTab = "Home"
+            updateBackupStatus()
+        } else {
+            val lockout = repository.recordPinFailure()
+            lockoutRefresh++
+            scope.launch {
+                snackbar.showSnackbar(
+                    if (lockout > 0) "Too many incorrect PIN attempts. Try again in " + (lockout / 1000) + " seconds."
+                    else "Incorrect PIN"
+                )
+            }
+        }
+    }
+
+    fun createNewVault(pin: String) {
+        try {
+            val phrase = VaultCrypto.newRecoveryPhrase()
+            repository.createVault(pin, phrase)
+            recoveryPhrase = phrase
+            recoveryAcknowledged = false
+            refreshEntries()
+            screen = "vault"
+            activeTab = "Home"
+            showRecovery = true
+            updateBackupStatus()
+        } catch (error: Exception) {
+            scope.launch { snackbar.showSnackbar(error.message ?: "Could not create vault") }
+        }
+    }
+
+    fun restoreFromBackup(phrase: String, newPin: String, confirmPin: String) {
+        try {
+            require(newPin == confirmPin) { "The new PINs do not match." }
+            val bytes = restoreData ?: error("Choose your encrypted .pvault backup first.")
+            repository.restoreBackup(bytes, phrase.trim(), newPin)
+            restoreData?.fill(0)
+            restoreData = null
+            backupFileName = ""
+            refreshEntries()
+            screen = "vault"
+            activeTab = "Home"
+            updateBackupStatus()
+            scope.launch { snackbar.showSnackbar("Backup verified · new PIN saved") }
+        } catch (error: Exception) {
+            scope.launch { snackbar.showSnackbar(error.message ?: "Could not restore backup") }
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                repository.rememberBackupFolder(uri)
+                backupOk = repository.backupToTree(uri)
+                backupMessage = if (backupOk) "Encrypted backup verified" else "Backup failed · check folder access"
+                scope.launch { snackbar.showSnackbar(backupMessage) }
+            } catch (error: Exception) {
+                scope.launch { snackbar.showSnackbar(error.message ?: "Folder access failed") }
+            }
+        }
+    }
+
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 25 * 1024 * 1024) { "Backup file is too large." }
+                        output.write(buffer, 0, count)
+                    }
+                    buffer.fill(0)
+                    output.toByteArray()
+                } ?: error("Could not open the selected file.")
+                require(bytes.size >= 64) { "The selected file is too small to be a valid backup." }
+                restoreData?.fill(0)
+                restoreData = bytes
+                backupFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected backup"
+                screen = "restore"
+            } catch (error: Exception) {
+                scope.launch { snackbar.showSnackbar(error.message ?: "Could not read backup file") }
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, screen, showRecovery) {
         var pendingLock: Job? = null
@@ -219,14 +334,15 @@ private fun MyVaultApp() {
                 Lifecycle.Event.ON_STOP -> {
                     if (screen == "vault" && !showRecovery) {
                         pendingLock?.cancel()
-                        pendingLock = scope.launch {
-                            delay(60_000)
-                            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                repository.lock()
-                                entries = emptyList()
-                                selected = null
-                                editorCategory = null
-                                screen = "lock"
+                        val seconds = repository.autoLockSeconds()
+                        if (seconds == 0) {
+                            lockVault()
+                        } else if (seconds > 0) {
+                            pendingLock = scope.launch {
+                                delay(seconds * 1000L)
+                                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    lockVault()
+                                }
                             }
                         }
                     }
@@ -242,575 +358,810 @@ private fun MyVaultApp() {
         }
     }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            try {
-                repository.rememberBackupFolder(uri)
-                backupOk = repository.backupToTree(uri)
-                backupMessage = if (backupOk) "Encrypted backup verified" else "Backup failed. Check folder access."
-                scope.launch { snackbar.showSnackbar(backupMessage) }
-            } catch (e: Exception) {
-                scope.launch { snackbar.showSnackbar(e.message ?: "Folder access failed") }
-            }
-        }
-    }
-    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                restoreData = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                require((restoreData?.size ?: 0) <= 25 * 1024 * 1024) { "Backup file is too large." }
-                screen = "restore"
-            } catch (e: Exception) {
-                scope.launch { snackbar.showSnackbar(e.message ?: "Could not read backup") }
-            }
-        }
-    }
-
-    fun refresh() { entries = repository.entries() }
-    fun backup() {
-        backupOk = repository.backupToSavedFolder()
-        backupMessage = if (backupOk) "Encrypted backup updated and verified" else "Vault saved locally. Choose a backup folder in Settings."
-    }
-    fun copyText(label: String, value: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clipLabel = "MY VAULT " + label + " " + java.util.UUID.randomUUID()
-        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, value))
-        scope.launch { snackbar.showSnackbar(label + " copied successfully") }
-        scope.launch {
-            delay(30_000)
-            if (clipboard.primaryClipDescription?.label == clipLabel) clipboard.clearPrimaryClip()
-        }
-    }
-    fun lock() {
-        repository.lock()
-        entries = emptyList()
-        selected = null
-        master = ""
-        activeTab = "Home"
-        screen = "lock"
-    }
-
-    Scaffold(
-        containerColor = Ink,
-        snackbarHost = {
-            SnackbarHost(snackbar) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = Panel2,
-                    contentColor = White,
-                    actionColor = Yellow,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        },
-        bottomBar = {
-            if (screen == "vault" && selected == null && editorCategory == null) {
-                NavigationBar(containerColor = Panel) {
-                    listOf(
-                        Triple("Home", Icons.Default.Home, "Home"),
-                        Triple("Vault", Icons.Default.Shield, "Vault"),
-                        Triple("Settings", Icons.Default.Settings, "Settings")
-                    ).forEach { (label, icon, tab) ->
-                        NavigationBarItem(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            icon = { Icon(icon, null) },
-                            label = { Text(label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Yellow, selectedTextColor = Yellow,
-                                indicatorColor = Panel2, unselectedIconColor = Muted, unselectedTextColor = Muted
+    MyVaultTheme(dark = dark) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            },
+            bottomBar = {
+                if (screen == "vault" && selected == null && editorCategory == null) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        listOf(
+                            Triple("Home", Icons.Default.Home, "Home"),
+                            Triple("Vault", Icons.Default.Shield, "Vault")
+                        ).forEach { (label, icon, tab) ->
+                            NavigationBarItem(
+                                selected = activeTab == tab,
+                                onClick = { activeTab = tab },
+                                icon = { Icon(icon, null) },
+                                label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             )
-                        )
+                        }
                     }
+                }
+            },
+            floatingActionButton = {
+                if (screen == "vault" && selected == null && editorCategory == null) {
+                    ExtendedFloatingActionButton(
+                        onClick = { editorCategory = "choose" },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        icon = { Icon(Icons.Default.Add, null) },
+                        text = { Text("Add to Vault", fontWeight = FontWeight.Bold) }
+                    )
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (screen) {
+                    "setup" -> SetupPinScreen(
+                        onCreate = ::createNewVault,
+                        onRestore = { screen = "restore" },
+                        onChooseRestoreFile = { importPicker.launch(arrayOf("*/*")) }
+                    )
+                    "lock" -> PinLockScreen(
+                        lockoutRemaining = repository.pinLockoutRemainingMillis(),
+                        lockoutRefresh = lockoutRefresh,
+                        onUnlock = ::handleUnlock,
+                        onForgotPin = { screen = "restore" },
+                        onRestoreFile = { importPicker.launch(arrayOf("*/*")) }
+                    )
+                    "restore", "legacyRecovery" -> RestoreScreen(
+                        selectedFileName = backupFileName,
+                        legacyMode = screen == "legacyRecovery",
+                        hasSelectedFile = restoreData != null,
+                        onChooseFile = { importPicker.launch(arrayOf("*/*")) },
+                        onRestore = ::restoreFromBackup,
+                        onCancel = {
+                            restoreData?.fill(0)
+                            restoreData = null
+                            backupFileName = ""
+                            screen = when {
+                                repository.hasPinVault() -> "lock"
+                                repository.hasLegacyVault() -> "legacyRecovery"
+                                else -> "setup"
+                            }
+                        }
+                    )
+                    "vault" -> {
+                        when {
+                            selected != null && editorCategory == null -> EntryDetailsScreen(
+                                entry = selected!!,
+                                revealed = revealDetails,
+                                onReveal = { revealDetails = !revealDetails },
+                                onBack = { selected = null; revealDetails = false },
+                                onCopy = ::copyText,
+                                onEdit = { editorCategory = selected!!.category },
+                                onDelete = { deleteTarget = selected }
+                            )
+                            editorCategory != null -> {
+                                EntryEditorDialog(
+                                    category = editorCategory!!,
+                                    initial = selected,
+                                    onDismiss = { editorCategory = null },
+                                    onSave = { entry ->
+                                        try {
+                                            repository.save(entry)
+                                            refreshEntries()
+                                            updateBackupStatus()
+                                            editorCategory = null
+                                            selected = null
+                                            scope.launch { snackbar.showSnackbar("Changes saved") }
+                                        } catch (error: Exception) {
+                                            scope.launch { snackbar.showSnackbar(error.message ?: "Could not save item") }
+                                        }
+                                    }
+                                )
+                                MainVaultContent(
+                                    activeTab = activeTab,
+                                    entries = entries,
+                                    query = query,
+                                    onQuery = { query = it },
+                                    onOpen = { selected = it },
+                                    onOpenSettings = { settingsOpen = true },
+                                    onOpenVault = { activeTab = "Vault" }
+                                )
+                            }
+                            else -> MainVaultContent(
+                                activeTab = activeTab,
+                                entries = entries,
+                                query = query,
+                                onQuery = { query = it },
+                                onOpen = { selected = it },
+                                onOpenSettings = { settingsOpen = true },
+                                onOpenVault = { activeTab = "Vault" }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsOverlay(
+            visible = settingsOpen && screen == "vault",
+            onClose = { settingsOpen = false },
+            repository = repository,
+            themeMode = themeMode,
+            onThemeChange = {
+                repository.setThemeMode(it)
+                themeMode = it
+            },
+            backupMessage = backupMessage,
+            backupOk = backupOk,
+            onBackup = {
+                updateBackupStatus()
+                scope.launch { snackbar.showSnackbar(backupMessage) }
+            },
+            onChooseBackupFolder = { folderPicker.launch(null) },
+            onRestore = {
+                settingsOpen = false
+                screen = "restore"
+            },
+            onChangePin = { current, next ->
+                repository.changePin(current, next)
+                scope.launch { snackbar.showSnackbar("PIN changed successfully") }
+            },
+            onLock = {
+                settingsOpen = false
+                lockVault()
+            }
+        )
+
+        if (showRecovery) {
+            RecoveryPhraseDialog(
+                phrase = recoveryPhrase,
+                acknowledged = recoveryAcknowledged,
+                onAcknowledged = { recoveryAcknowledged = it },
+                onCopy = { copyText("recovery phrase", recoveryPhrase) },
+                onContinue = {
+                    showRecovery = false
+                    recoveryPhrase = ""
+                }
+            )
+        }
+
+        if (deleteTarget != null) {
+            AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                title = { Text("Delete this item?") },
+                text = { Text("This permanently removes the record from this vault.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val target = deleteTarget
+                        try {
+                            if (target != null) repository.delete(target.id)
+                            refreshEntries()
+                            updateBackupStatus()
+                            selected = null
+                            deleteTarget = null
+                            scope.launch { snackbar.showSnackbar("Item deleted") }
+                        } catch (error: Exception) {
+                            scope.launch { snackbar.showSnackbar(error.message ?: "Could not delete item") }
+                        }
+                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupPinScreen(
+    onCreate: (String) -> Unit,
+    onRestore: () -> Unit,
+    onChooseRestoreFile: () -> Unit
+) {
+    var firstPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var step by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf("") }
+    val currentPin = if (step == 0) firstPin else confirmPin
+
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        KeyLogo(82)
+        Spacer(Modifier.height(18.dp))
+        Text("MY VAULT", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        Text("Your private space", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(30.dp))
+        Text(if (step == 0) "Create a 4-digit PIN" else "Confirm your PIN", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (step == 0) "This PIN unlocks your vault on this device."
+            else "Enter the same four digits again.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(18.dp))
+        PinKeypad(
+            pin = currentPin,
+            onPinChange = { value ->
+                error = ""
+                if (step == 0) firstPin = value else confirmPin = value
+            },
+            onConfirm = {
+                if (step == 0) {
+                    if (firstPin.length == 4) step = 1
+                } else if (confirmPin == firstPin) {
+                    onCreate(firstPin)
+                } else {
+                    confirmPin = ""
+                    error = "PINs do not match. Try again."
+                }
+            },
+            confirmEnabled = currentPin.length == 4,
+            error = error,
+            confirmLabel = if (step == 0) "Continue" else "Create Vault"
+        )
+        Spacer(Modifier.height(14.dp))
+        TextButton(onClick = onRestore) { Text("Restore an encrypted backup") }
+        TextButton(onClick = onChooseRestoreFile) { Text("Choose .pvault file") }
+    }
+}
+
+@Composable
+private fun PinLockScreen(
+    lockoutRemaining: Long,
+    lockoutRefresh: Int,
+    onUnlock: (String) -> Unit,
+    onForgotPin: () -> Unit,
+    onRestoreFile: () -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var remaining by remember { mutableLongStateOf(lockoutRemaining) }
+
+    LaunchedEffect(lockoutRefresh, lockoutRemaining) {
+        remaining = lockoutRemaining
+        while (remaining > 0) {
+            delay(1000)
+            remaining = (remaining - 1000).coerceAtLeast(0)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        KeyLogo(82)
+        Spacer(Modifier.height(18.dp))
+        Text("MY VAULT", fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        Text("Welcome back", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(28.dp))
+        Text("Enter your PIN", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        PinKeypad(
+            pin = pin,
+            onPinChange = {
+                pin = it
+                error = ""
+            },
+            onConfirm = {
+                if (pin.length == 4 && remaining <= 0) {
+                    onUnlock(pin)
+                    pin = ""
+                    error = ""
+                }
+            },
+            confirmEnabled = pin.length == 4 && remaining <= 0,
+            error = if (remaining > 0) "Try again in " + ((remaining + 999) / 1000) + " seconds." else error,
+            confirmLabel = if (remaining > 0) "Locked" else "Unlock"
+        )
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onForgotPin) { Text("Forgot PIN? Recover from backup") }
+        TextButton(onClick = onRestoreFile) { Text("Choose encrypted .pvault file") }
+    }
+}
+
+@Composable
+private fun PinKeypad(
+    pin: String,
+    onPinChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    confirmEnabled: Boolean,
+    error: String,
+    confirmLabel: String
+) {
+    val view = LocalView.current
+    Column(
+        Modifier.fillMaxWidth().widthIn(max = 330.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            repeat(4) { index ->
+                val filled = index < pin.length
+                val scale by animateFloatAsState(if (filled) 1.12f else 1f, animationSpec = tween(150), label = "pin-dot")
+                Box(
+                    Modifier.size(15.dp).graphicsLayer(scaleX = scale, scaleY = scale)
+                        .clip(CircleShape)
+                        .background(if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫")
+        keys.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { key ->
+                    PinKeyButton(
+                        label = key,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            when (key) {
+                                "C" -> onPinChange("")
+                                "⌫" -> onPinChange(pin.dropLast(1))
+                                else -> if (pin.length < 4) onPinChange(pin + key)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Default.LockOpen, null)
+            Spacer(Modifier.width(8.dp))
+            Text(confirmLabel, fontWeight = FontWeight.Bold)
+        }
+        AnimatedVisibility(visible = error.isNotBlank()) {
+            Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun PinKeyButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, animationSpec = tween(90), label = "pin-key")
+    Box(
+        modifier.height(57.dp).padding(vertical = 4.dp)
+            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .clip(RoundedCornerShape(17.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = if (label.length == 1 && label[0].isDigit()) 23.sp else 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun RestoreScreen(
+    selectedFileName: String,
+    legacyMode: Boolean,
+    hasSelectedFile: Boolean,
+    onChooseFile: () -> Unit,
+    onRestore: (String, String, String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var phrase by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var revealPhrase by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Restore, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(42.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(if (legacyMode) "Recover your existing vault" else "Forgot your PIN?", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (legacyMode) {
+                "This version uses PIN-only unlock. Import the encrypted backup you made before updating. Your previous local vault files are kept until recovery succeeds."
+            } else {
+                "Select your encrypted .pvault backup and enter the recovery phrase saved when the vault was created."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = onChooseFile, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.FolderOpen, null)
+            Spacer(Modifier.width(8.dp))
+            Text(if (hasSelectedFile) "Choose a different backup" else "Select encrypted backup")
+        }
+        if (hasSelectedFile) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.InsertDriveFile, null, tint = AccentTeal)
+                Spacer(Modifier.width(9.dp))
+                Text(selectedFileName, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Default.CheckCircle, null, tint = AccentTeal)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = phrase,
+            onValueChange = { phrase = it.filterNot(Char::isWhitespace) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Backup recovery phrase") },
+            minLines = 2,
+            visualTransformation = if (revealPhrase) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { revealPhrase = !revealPhrase }) {
+                    Icon(if (revealPhrase) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                }
+            }
+        )
+        Spacer(Modifier.height(12.dp))
+        PinTextField("New 4-digit PIN", newPin) { newPin = it }
+        Spacer(Modifier.height(10.dp))
+        PinTextField("Confirm new PIN", confirmPin) { confirmPin = it }
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = { onRestore(phrase, newPin, confirmPin) },
+            enabled = hasSelectedFile && phrase.length >= 16 && newPin.length == 4 && confirmPin.length == 4,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(15.dp)
+        ) {
+            Icon(Icons.Default.VerifiedUser, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Verify backup & set PIN", fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Cancel")
+        }
+    }
+}
+
+@Composable
+private fun PinTextField(label: String, value: String, onValue: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { next -> if (next.length <= 4 && next.all(Char::isDigit)) onValue(next) },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+    )
+}
+
+@Composable
+private fun RecoveryPhraseDialog(
+    phrase: String,
+    acknowledged: Boolean,
+    onAcknowledged: (Boolean) -> Unit,
+    onCopy: () -> Unit,
+    onContinue: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Save your recovery phrase") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("This phrase is needed to restore your vault from a .pvault backup if you forget your PIN. Keep it somewhere separate and private.")
+                Text(phrase, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                OutlinedButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.ContentCopy, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Copy recovery phrase")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(acknowledged, onAcknowledged)
+                    Text("I saved this phrase somewhere safe.", fontSize = 12.sp)
                 }
             }
         },
-        floatingActionButton = {
-            if (screen == "vault" && selected == null && editorCategory == null && activeTab != "Settings") {
-                ExtendedFloatingActionButton(
-                    onClick = { editorCategory = "choose" },
-                    containerColor = Yellow, contentColor = Ink,
-                    icon = { Icon(Icons.Default.Add, null) }, text = { Text("Add to Vault", fontWeight = FontWeight.Bold) }
-                )
-            }
+        confirmButton = {
+            TextButton(enabled = acknowledged, onClick = onContinue) { Text("Continue") }
         }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (screen) {
-                "setup" -> SetupScreen(
-                    onCreate = { password ->
-                        try {
-                            setupRecovery = VaultCrypto.newRecoveryPhrase()
-                            repository.createVault(password, setupRecovery)
-                            refresh()
-                            showRecovery = true
-                            recoveryAcknowledged = false
-                            screen = "vault"
-                            activeTab = "Home"
-                        } catch (e: Exception) {
-                            scope.launch { snackbar.showSnackbar(e.message ?: "Could not create vault") }
-                        }
-                    },
-                    onRestore = { importPicker.launch(arrayOf("*/*")) }
-                )
-                "lock" -> LockScreen(
-                    password = master,
-                    onPassword = { master = it },
-                    onUnlock = {
-                        if (repository.unlock(master)) {
-                            refresh()
-                            master = ""
-                            screen = "vault"
-                            activeTab = "Home"
-                            backup()
-                        } else scope.launch { snackbar.showSnackbar("Incorrect password or damaged vault") }
-                    },
-                    onRestore = { importPicker.launch(arrayOf("*/*")) },
-                    biometricEnabled = repository.biometricEnabled(),
-                    onBiometricUnlock = {
-                        startBiometricUnlock(context, repository, snackbar, scope) {
-                            refresh()
-                            screen = "vault"
-                            activeTab = "Home"
-                            backup()
-                        }
-                    }
-                )
-                "restore" -> RestoreScreen(
-                    onRestore = { phrase, newPass, confirm ->
-                        try {
-                            require(newPass == confirm) { "The new master passwords do not match." }
-                            repository.restoreBackup(restoreData ?: error("Choose a backup first."), phrase, newPass)
-                            restoreData = null
-                            refresh()
-                            screen = "vault"
-                            activeTab = "Home"
-                            backup()
-                            scope.launch { snackbar.showSnackbar("Vault restored successfully") }
-                        } catch (e: Exception) {
-                            scope.launch { snackbar.showSnackbar(e.message ?: "Restore failed") }
-                        }
-                    },
-                    onCancel = {
-                        restoreData = null
-                        screen = if (repository.hasVault()) "lock" else "setup"
-                    }
-                )
-                "vault" -> when {
-                    selected != null && editorCategory == null -> EntryDetailsScreen(
-                        entry = selected!!,
-                        revealed = revealDetails,
-                        onReveal = { revealDetails = !revealDetails },
-                        onBack = { selected = null; revealDetails = false },
-                        onCopy = ::copyText,
-                        onEdit = { editorCategory = selected!!.category },
-                        onDelete = { showDelete = true }
-                    )
-                    editorCategory != null -> EntryEditorDialog(
-                        category = editorCategory!!,
-                        initial = selected,
-                        onDismiss = { editorCategory = null },
-                        onSave = { entry ->
-                            try {
-                                repository.save(entry)
-                                refresh()
-                                backup()
-                                editorCategory = null
-                                selected = null
-                                scope.launch { snackbar.showSnackbar("Changes saved") }
-                            } catch (e: Exception) {
-                                scope.launch { snackbar.showSnackbar(e.message ?: "Could not save item") }
-                            }
-                        }
-                    )
-                    activeTab == "Home" -> HomeScreen(entries, query, { query = it }, { selected = it }, { activeTab = "Vault" }, { editorCategory = "choose" })
-                    activeTab == "Vault" -> VaultListScreen(entries, query, { query = it }, { selected = it })
-                    else -> SettingsScreen(
-                        backupMessage, backupOk,
-                        onChooseFolder = { folderPicker.launch(null) },
-                        onBackup = {
-                            backup()
-                            scope.launch { snackbar.showSnackbar(backupMessage) }
-                        },
-                        onImport = { importPicker.launch(arrayOf("*/*")) },
-                        onLock = ::lock,
-                        biometricEnabled = repository.biometricEnabled(),
-                        onEnableBiometric = { startBiometricSetup(context, repository, snackbar, scope) },
-                        onDisableBiometric = {
-                            repository.disableBiometric()
-                            scope.launch { snackbar.showSnackbar("Fingerprint unlock disabled") }
-                        },
-                        onChangePassword = { current, next ->
-                            try {
-                                repository.changeMasterPassword(current, next)
-                                scope.launch { snackbar.showSnackbar("Master password changed") }
-                            } catch (e: Exception) {
-                                scope.launch { snackbar.showSnackbar(e.message ?: "Password change failed") }
-                            }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showRecovery) {
-        AlertDialog(
-            onDismissRequest = {},
-            containerColor = Panel,
-            title = { Text("Save your recovery phrase", color = Yellow, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("This phrase unlocks your encrypted backup after reinstalling the app. It cannot be recovered if lost.", color = Muted)
-                    Text(setupRecovery, color = White, fontWeight = FontWeight.Bold)
-                    OutlinedButton(onClick = { copyText("recovery phrase", setupRecovery) }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("Copy recovery phrase")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(recoveryAcknowledged, { recoveryAcknowledged = it })
-                        Text("I saved this phrase somewhere safe.", color = White, fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = recoveryAcknowledged, onClick = { showRecovery = false; setupRecovery = "" }) {
-                    Text("Continue", color = Yellow)
-                }
-            }
-        )
-    }
-    if (showDelete && selected != null) {
-        AlertDialog(
-            onDismissRequest = { showDelete = false },
-            containerColor = Panel,
-            title = { Text("Delete this item?") },
-            text = { Text("This permanently removes the record from this vault.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    repository.delete(selected!!.id)
-                    refresh()
-                    backup()
-                    selected = null
-                    showDelete = false
-                    scope.launch { snackbar.showSnackbar("Item deleted") }
-                }) { Text("Delete", color = Danger) }
-            },
-            dismissButton = { TextButton(onClick = { showDelete = false }) { Text("Cancel", color = Muted) } }
-        )
-    }
+    )
 }
 
 @Composable
-private fun SetupScreen(onCreate: (String) -> Unit, onRestore: () -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
-    var reveal by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().background(Ink).padding(25.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        KeyLogo(94)
-        Spacer(Modifier.height(20.dp))
-        Text("MY VAULT", color = White, fontSize = 29.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-        Text("Your personal digital safe", color = Muted, fontSize = 14.sp)
-        Spacer(Modifier.height(32.dp))
-        Text("Create your master password", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Text("Choose a unique password with at least 10 characters.", color = Muted, fontSize = 12.sp)
-        Spacer(Modifier.height(16.dp))
-        VaultPasswordField("Master password", password, { password = it }, reveal)
-        Spacer(Modifier.height(10.dp))
-        VaultPasswordField("Confirm master password", confirm, { confirm = it }, reveal)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(reveal, { reveal = it })
-            Text("Show passwords", color = Muted, fontSize = 12.sp)
-        }
-        Button(
-            onClick = { onCreate(password) },
-            enabled = password.length >= 10 && password == confirm,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink),
-            shape = RoundedCornerShape(15.dp)
-        ) { Text("Create secure vault", fontWeight = FontWeight.Bold) }
-        TextButton(onClick = onRestore) { Text("Restore an existing backup", color = Teal) }
-    }
-}
-
-@Composable
-private fun LockScreen(
-    password: String,
-    onPassword: (String) -> Unit,
-    onUnlock: () -> Unit,
-    onRestore: () -> Unit,
-    biometricEnabled: Boolean,
-    onBiometricUnlock: () -> Unit
+private fun MainVaultContent(
+    activeTab: String,
+    entries: List<VaultEntry>,
+    query: String,
+    onQuery: (String) -> Unit,
+    onOpen: (VaultEntry) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenVault: () -> Unit
 ) {
-    var reveal by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().background(Ink).padding(26.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        KeyLogo(88)
-        Spacer(Modifier.height(20.dp))
-        Text("MY VAULT", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-        Text("Vault locked", color = Muted)
-        Spacer(Modifier.height(28.dp))
-        VaultPasswordField("Master password", password, onPassword, reveal)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(reveal, { reveal = it })
-            Text("Show password", color = Muted, fontSize = 12.sp)
+    AnimatedContent(
+        targetState = activeTab,
+        transitionSpec = {
+            (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 18 }) togetherWith
+                (fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -it / 18 })
+        },
+        label = "vault-tabs"
+    ) { target ->
+        if (target == "Home") {
+            HomeScreen(entries, query, onQuery, onOpen, onOpenSettings, onOpenVault)
+        } else {
+            VaultListScreen(entries, query, onQuery, onOpen, onOpenSettings)
         }
-        Button(
-            onClick = onUnlock, enabled = password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
-        ) { Text("Unlock Vault", fontWeight = FontWeight.Bold) }
-        if (biometricEnabled) {
-            OutlinedButton(onClick = onBiometricUnlock, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Fingerprint, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Unlock with fingerprint")
-            }
-        }
-        TextButton(onClick = onRestore) { Text("Import encrypted backup", color = Teal) }
-    }
-}
-
-@Composable
-private fun RestoreScreen(onRestore: (String, String, String) -> Unit, onCancel: () -> Unit) {
-    var phrase by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
-    var reveal by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Ink).padding(22.dp), verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Default.Restore, null, tint = Yellow, modifier = Modifier.size(40.dp))
-        Spacer(Modifier.height(12.dp))
-        Text("Restore your vault", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Choose your .pvault file, enter its recovery phrase and set a new master password for this installation.", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(18.dp))
-        OutlinedTextField(phrase, { phrase = it }, label = { Text("Backup recovery phrase") }, modifier = Modifier.fillMaxWidth(), minLines = 2, colors = fieldColors())
-        Spacer(Modifier.height(9.dp))
-        VaultPasswordField("New master password (10+ characters)", password, { password = it }, reveal)
-        Spacer(Modifier.height(9.dp))
-        VaultPasswordField("Confirm new master password", confirm, { confirm = it }, reveal)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(reveal, { reveal = it }); Text("Show passwords", color = Muted, fontSize = 12.sp)
-        }
-        Button(
-            onClick = { onRestore(phrase.trim(), password, confirm) },
-            enabled = phrase.length >= 16 && password.length >= 10 && password == confirm,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
-        ) { Text("Decrypt & restore vault", fontWeight = FontWeight.Bold) }
-        TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel", color = Muted) }
     }
 }
 
 @Composable
 private fun HomeScreen(
-    entries: List<VaultEntry>, query: String, onQuery: (String) -> Unit,
-    onOpen: (VaultEntry) -> Unit, onVault: () -> Unit, onAdd: () -> Unit
+    entries: List<VaultEntry>,
+    query: String,
+    onQuery: (String) -> Unit,
+    onOpen: (VaultEntry) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenVault: () -> Unit
 ) {
-    val recent = entries.filter {
-        it.title.contains(query, true) || it.category.contains(query, true) ||
-            it.fields.values.any { value -> value.contains(query, true) }
-    }.take(5)
+    val recent = entries.filter { matchesEntry(it, query) }.take(5)
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("MY VAULT", color = White, fontWeight = FontWeight.Black, fontSize = 21.sp, letterSpacing = 1.5.sp)
-                Text("Everything important, securely kept.", color = Muted, fontSize = 12.sp)
+                Text("MY VAULT", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                Text("Your details, neatly secured.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
-            KeyLogo(46)
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Default.Settings, "Settings", tint = MaterialTheme.colorScheme.onSurface)
+            }
         }
-        Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Vault items", entries.size.toString(), Icons.Default.Shield, Modifier.weight(1f))
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatCard("Saved items", entries.size.toString(), Icons.Default.Shield, Modifier.weight(1f))
             StatCard("Categories", entries.map { it.category }.distinct().size.toString(), Icons.Default.GridView, Modifier.weight(1f))
         }
-        Spacer(Modifier.height(17.dp))
-        SearchBox(query, onQuery, "Search your vault")
-        Spacer(Modifier.height(17.dp))
+        Spacer(Modifier.height(16.dp))
+        SearchBox(query, onQuery, "Search names, usernames or categories")
+        Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recently added", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = onVault) { Text("View all", color = Teal) }
+            Text("Recently added", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onOpenVault) { Text("View all") }
         }
         if (recent.isEmpty()) {
-            EmptyState("Your vault is ready", "Add a bank account, card, website login or secure note.", Icons.Default.Lock)
-            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)) {
-                Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Add your first item")
-            }
+            EmptyState(
+                title = if (entries.isEmpty()) "Your vault is ready" else "Nothing found",
+                subtitle = if (entries.isEmpty()) "Add a login, bank account, card or secure note." else "Try another search or add a new item.",
+                icon = Icons.Default.Lock
+            )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
-                items(recent, key = { it.id }) { VaultEntryCard(it) { onOpen(it) } }
+                items(recent, key = { it.id }) { entry -> VaultEntryCard(entry) { onOpen(entry) } }
             }
         }
     }
 }
 
 @Composable
-private fun VaultListScreen(entries: List<VaultEntry>, query: String, onQuery: (String) -> Unit, onOpen: (VaultEntry) -> Unit) {
-    val filtered = entries.filter {
-        it.title.contains(query, true) || it.category.contains(query, true) ||
-            it.fields.values.any { value -> value.contains(query, true) }
-    }
+private fun VaultListScreen(
+    entries: List<VaultEntry>,
+    query: String,
+    onQuery: (String) -> Unit,
+    onOpen: (VaultEntry) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val filtered = entries.filter { matchesEntry(it, query) }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(22.dp))
-        Text("My Vault", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text(entries.size.toString() + " saved items", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(15.dp))
-        SearchBox(query, onQuery, "Search by name or category")
-        Spacer(Modifier.height(13.dp))
-        if (filtered.isEmpty()) EmptyState("Nothing found", "Try another search or add a new item.", Icons.Default.Search)
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
-            items(filtered, key = { it.id }) { VaultEntryCard(it) { onOpen(it) } }
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("My Vault", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text(entries.size.toString() + " saved items", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Settings") }
+        }
+        Spacer(Modifier.height(14.dp))
+        SearchBox(query, onQuery, "Search by title or category")
+        Spacer(Modifier.height(12.dp))
+        if (filtered.isEmpty()) {
+            EmptyState("Nothing here yet", "Add a new item or try another search.", Icons.Default.Search)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
+                items(filtered, key = { it.id }) { entry -> VaultEntryCard(entry) { onOpen(entry) } }
+            }
         }
     }
+}
+
+private fun matchesEntry(entry: VaultEntry, query: String): Boolean {
+    if (query.isBlank()) return true
+    val searchable = listOfNotNull(
+        entry.title,
+        entry.category,
+        entry.fields["username"],
+        entry.fields["email"],
+        entry.fields["website"],
+        entry.fields["networkName"],
+        entry.fields["bank"]
+    ).joinToString(" ")
+    return searchable.contains(query, ignoreCase = true)
 }
 
 @Composable
 private fun SearchBox(query: String, onQuery: (String) -> Unit, hint: String) {
     OutlinedTextField(
-        value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text(hint, color = Muted) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
-        singleLine = true, shape = RoundedCornerShape(15.dp), colors = fieldColors()
+        value = query,
+        onValueChange = onQuery,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(hint) },
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        singleLine = true,
+        shape = RoundedCornerShape(15.dp)
     )
 }
 
 @Composable
 private fun VaultEntryCard(entry: VaultEntry, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Panel)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
+            .background(MaterialTheme.colorScheme.surface)
             .clickable(onClick = onClick).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CategoryIcon(entry.category, 44)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(entry.title, color = White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(entry.category, color = Muted, fontSize = 12.sp)
-            val preview = entry.fields["username"] ?: entry.fields["email"] ?: entry.fields["accountNumber"]?.let(::maskAccount)
-            if (!preview.isNullOrBlank()) Text(preview, color = Muted, fontSize = 11.sp, maxLines = 1)
+            Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.category, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            val preview = entry.fields["username"] ?: entry.fields["email"]
+            if (!preview.isNullOrBlank()) {
+                Text(preview, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1)
+            }
         }
-        Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun EntryDetailsScreen(
-    entry: VaultEntry, revealed: Boolean, onReveal: () -> Unit, onBack: () -> Unit,
-    onCopy: (String, String) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit
+    entry: VaultEntry,
+    revealed: Boolean,
+    onReveal: () -> Unit,
+    onBack: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
-    val context = LocalContext.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(12.dp))
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
-            Text("Item details", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null, tint = Yellow) }
-            IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, null, tint = Danger) }
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+            Text("Item details", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.primary) }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CategoryIcon(entry.category, 54)
-            Spacer(Modifier.width(13.dp))
+            CategoryIcon(entry.category, 52)
+            Spacer(Modifier.width(12.dp))
             Column {
-                Text(entry.title, color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(entry.category, color = Muted, fontSize = 12.sp)
+                Text(entry.title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(entry.category, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
         }
-        entry.fields["website"]?.takeIf { it.isNotBlank() }?.let { rawUrl ->
-            val targetUrl = if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) rawUrl else "https://" + rawUrl
-            OutlinedButton(
-                onClick = {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.OpenInBrowser, null)
-                Spacer(Modifier.width(7.dp))
-                Text("Open website")
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        if (entry.fields.isEmpty()) EmptyState("No details added", "Edit this item to add information.", Icons.Default.Description)
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
-            items(entry.fields.toList(), key = { it.first }) { pair ->
-                val key = pair.first
-                val value = pair.second
-                val sensitive = key in setOf("password", "cardPin", "recoveryCode", "secret")
-                val account = key == "accountNumber" || key == "cardNumber"
-                val shown = when {
-                    sensitive && !revealed -> "••••••••••••"
-                    account && !revealed -> maskAccount(value)
-                    else -> value
-                }
-                Row(
-                    Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(15.dp)).padding(13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(fieldLabel(key).uppercase(), color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
-                        Spacer(Modifier.height(5.dp))
-                        Text(shown, color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(16.dp))
+        if (entry.fields.isEmpty()) {
+            EmptyState("No details added", "Edit this item to add information.", Icons.Default.Description)
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 14.dp)) {
+                items(entry.fields.toList(), key = { it.first }) { pair ->
+                    val key = pair.first
+                    val value = pair.second
+                    val sensitive = key in setOf("password", "cardPin", "recoveryCode", "secret")
+                    val account = key == "accountNumber" || key == "cardNumber"
+                    val shown = when {
+                        sensitive && !revealed -> "••••••••••••"
+                        account && !revealed -> maskAccount(value)
+                        else -> value
                     }
-                    if (sensitive || account) IconButton(onClick = onReveal) {
-                        Icon(if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, tint = Muted)
-                    }
-                    IconButton(onClick = { onCopy(fieldLabel(key), value) }) {
-                        Icon(Icons.Default.ContentCopy, null, tint = Teal)
+                    Row(
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(fieldLabel(key).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, letterSpacing = 1.sp)
+                            Spacer(Modifier.height(5.dp))
+                            Text(shown, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        if (sensitive || account) {
+                            IconButton(onClick = onReveal) {
+                                Icon(if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                            }
+                        }
+                        IconButton(onClick = { onCopy(fieldLabel(key), value) }) {
+                            Icon(Icons.Default.ContentCopy, null, tint = MaterialTheme.colorScheme.secondary)
+                        }
                     }
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 14.dp)) {
-            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, Yellow)) {
-                Icon(Icons.Default.Edit, null); Spacer(Modifier.width(5.dp)); Text("Edit")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Edit, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Edit")
             }
-            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) {
-                Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete")
+            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Icon(Icons.Default.DeleteOutline, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Delete")
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EntryEditorDialog(category: String, initial: VaultEntry?, onDismiss: () -> Unit, onSave: (VaultEntry) -> Unit) {
+private fun EntryEditorDialog(
+    category: String,
+    initial: VaultEntry?,
+    onDismiss: () -> Unit,
+    onSave: (VaultEntry) -> Unit
+) {
     var chosenCategory by remember { mutableStateOf(if (category == "choose") null else category) }
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var fields by remember { mutableStateOf(initial?.fields ?: emptyMap()) }
-    var showGenerator by remember { mutableStateOf(false) }
     var showSecret by remember { mutableStateOf(false) }
-    var length by remember { mutableIntStateOf(12) }
-    var generated by remember { mutableStateOf(PasswordGenerator.generate()) }
+    var showGenerator by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = Panel,
-        title = { Text(if (initial == null) "Add to Vault" else "Edit item", color = White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 590.dp)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(max = 690.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (initial == null) "Add to Vault" else "Edit item", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, null) }
+                }
                 if (chosenCategory == null) {
-                    Text("Choose what you want to save", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(11.dp))
+                    Text("Choose what you want to save", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(categories) { item ->
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel2)
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { chosenCategory = item.name }.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CategoryIcon(item.name, 42)
-                                Spacer(Modifier.width(11.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(item.name, color = White, fontWeight = FontWeight.SemiBold)
-                                    Text(item.description, color = Muted, fontSize = 11.sp)
+                                    Text(item.name, fontWeight = FontWeight.SemiBold)
+                                    Text(item.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                                 }
-                                Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                                Icon(Icons.Default.ChevronRight, null)
                             }
                         }
                     }
@@ -819,13 +1170,13 @@ private fun EntryEditorDialog(category: String, initial: VaultEntry?, onDismiss:
                         CategoryIcon(chosenCategory!!, 38)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(chosenCategory!!, color = White, fontWeight = FontWeight.SemiBold)
-                            Text("Only filled fields appear in details", color = Muted, fontSize = 10.sp)
+                            Text(chosenCategory!!, fontWeight = FontWeight.SemiBold)
+                            Text("Only filled fields are saved", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                         }
-                        if (initial == null) TextButton(onClick = { chosenCategory = null }) { Text("Change", color = Teal) }
+                        if (initial == null) TextButton(onClick = { chosenCategory = null }) { Text("Change") }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         VaultInput("Title / display name", title, { title = it })
                         (fieldSets[chosenCategory] ?: emptyList()).forEach { key ->
                             Spacer(Modifier.height(8.dp))
@@ -833,210 +1184,510 @@ private fun EntryEditorDialog(category: String, initial: VaultEntry?, onDismiss:
                                 OutlinedTextField(
                                     value = fields[key].orEmpty(),
                                     onValueChange = { fields = fields + (key to it) },
-                                    label = { Text("Password") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    label = { Text("Password") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
                                     visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
                                     trailingIcon = {
                                         Row {
                                             IconButton(onClick = { showSecret = !showSecret }) {
                                                 Icon(if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
                                             }
-                                            IconButton(onClick = { showGenerator = true }) { Icon(Icons.Default.AutoAwesome, null, tint = Yellow) }
+                                            IconButton(onClick = { showGenerator = true }) {
+                                                Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                                            }
                                         }
-                                    },
-                                    colors = fieldColors()
+                                    }
                                 )
                             } else {
-                                VaultInput(
-                                    fieldLabel(key), fields[key].orEmpty(),
-                                    { fields = fields + (key to it) },
-                                    secret = key == "cardPin" && !showSecret
-                                )
+                                VaultInput(fieldLabel(key), fields[key].orEmpty(), { fields = fields + (key to it) }, secret = key == "cardPin" && !showSecret)
                             }
                         }
                         if (chosenCategory == "Payment Card") {
-                            Spacer(Modifier.height(7.dp))
-                            Text("Card PIN is highly sensitive. Save it only if you accept the additional risk.", color = Yellow, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text("Card PINs are highly sensitive. Avoid saving them unless necessary.", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                        Button(
+                            onClick = {
+                                val cat = chosenCategory!!
+                                onSave(
+                                    VaultEntry(
+                                        id = initial?.id ?: java.util.UUID.randomUUID().toString(),
+                                        category = cat,
+                                        title = title.trim(),
+                                        fields = fields.filterValues { it.isNotBlank() },
+                                        createdAt = initial?.createdAt ?: System.currentTimeMillis(),
+                                        updatedAt = System.currentTimeMillis()
+                                    )
+                                )
+                            },
+                            enabled = title.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Save") }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGenerator) {
+        PasswordGeneratorDialog(
+            onDismiss = { showGenerator = false },
+            onUse = { password ->
+                fields = fields + ("password" to password)
+                showSecret = true
+                showGenerator = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun PasswordGeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Unit) {
+    var upper by remember { mutableIntStateOf(2) }
+    var lower by remember { mutableIntStateOf(8) }
+    var numbers by remember { mutableIntStateOf(4) }
+    var symbolsCount by remember { mutableIntStateOf(2) }
+    var symbolSet by remember { mutableStateOf(setOf('@', '#', '$', '%', '&', '*', '!', '?', '_', '+', '-', '=')) }
+    var excludeAmbiguous by remember { mutableStateOf(true) }
+    var generated by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val symbols = "@#$%&*!?_+-="
+    val total = upper + lower + numbers + symbolsCount
+
+    fun makePassword() {
+        try {
+            generated = PasswordGenerator.generate(
+                PasswordOptions(
+                    uppercaseCount = upper,
+                    lowercaseCount = lower,
+                    numberCount = numbers,
+                    symbolCount = symbolsCount,
+                    symbols = symbols.filter { it in symbolSet }.toSet().joinToString(""),
+                    excludeAmbiguous = excludeAmbiguous
+                )
+            )
+            error = ""
+        } catch (problem: Exception) {
+            error = problem.message ?: "Could not generate password."
+        }
+    }
+
+    LaunchedEffect(upper, lower, numbers, symbolsCount, symbolSet, excludeAmbiguous) { makePassword() }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(max = 720.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Password Generator", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, null) }
+                }
+                Text("Set the exact number of each character type.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Password length", modifier = Modifier.weight(1f))
+                    Text(total.toString() + " characters", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+                CountSelector("Uppercase (A–Z)", upper, { if (upper > 0) upper-- }, { if (total < 64) upper++ })
+                CountSelector("Lowercase (a–z)", lower, { if (lower > 0) lower-- }, { if (total < 64) lower++ })
+                CountSelector("Numbers (0–9)", numbers, { if (numbers > 0) numbers-- }, { if (total < 64) numbers++ })
+                CountSelector("Symbols", symbolsCount, { if (symbolsCount > 0) symbolsCount-- }, { if (total < 64) symbolsCount++ })
+                Text("Allowed symbols", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                    symbols.chunked(4).forEach { group ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            group.forEach { symbol ->
+                                FilterChip(
+                                    selected = symbol in symbolSet,
+                                    onClick = {
+                                        symbolSet = if (symbol in symbolSet) symbolSet - symbol else symbolSet + symbol
+                                    },
+                                    label = { Text(symbol.toString()) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(excludeAmbiguous, { excludeAmbiguous = it })
+                    Column {
+                        Text("Avoid confusing characters", fontSize = 12.sp)
+                        Text("0, O, 1, l and I", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Generated password", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { if (generated.isNotBlank()) makePassword() }) {
+                                Icon(Icons.Default.Refresh, "Generate again")
+                            }
+                        }
+                        Text(generated.ifBlank { "Adjust character counts to generate" }, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                total < 12 -> "Short password"
+                                total < 16 -> "Good length"
+                                else -> "Strong length"
+                            },
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    OutlinedButton(onClick = ::makePassword, modifier = Modifier.weight(1f), enabled = total in 4..64 && (symbolsCount == 0 || symbolSet.isNotEmpty())) {
+                        Icon(Icons.Default.Refresh, null)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Generate")
+                    }
+                    Button(
+                        onClick = { onUse(generated) },
+                        modifier = Modifier.weight(1f),
+                        enabled = generated.isNotBlank()
+                    ) {
+                        Icon(Icons.Default.Check, null)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Use password")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountSelector(label: String, value: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, modifier = Modifier.weight(1f), fontSize = 13.sp)
+        IconButton(onClick = onMinus, enabled = value > 0) { Icon(Icons.Default.RemoveCircleOutline, null) }
+        Text(value.toString().padStart(2, '0'), fontWeight = FontWeight.Bold, modifier = Modifier.width(25.dp))
+        IconButton(onClick = onPlus, enabled = value < 64) { Icon(Icons.Default.AddCircleOutline, null) }
+    }
+}
+
+@Composable
+private fun SettingsOverlay(
+    visible: Boolean,
+    onClose: () -> Unit,
+    repository: VaultRepository,
+    themeMode: String,
+    onThemeChange: (String) -> Unit,
+    backupMessage: String,
+    backupOk: Boolean,
+    onBackup: () -> Unit,
+    onChooseBackupFolder: () -> Unit,
+    onRestore: () -> Unit,
+    onChangePin: (String, String) -> Unit,
+    onLock: () -> Unit
+) {
+    var page by remember { mutableStateOf("main") }
+    var showChangePin by remember { mutableStateOf(false) }
+    var autoLock by remember { mutableIntStateOf(repository.autoLockSeconds()) }
+    var clipboardSeconds by remember { mutableIntStateOf(repository.clipboardClearSeconds()) }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(170)),
+        exit = fadeOut(tween(130))
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.68f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = scaleIn(initialScale = 0.91f, animationSpec = tween(230)) + fadeIn(tween(230)),
+                exit = scaleOut(targetScale = 0.96f, animationSpec = tween(130)) + fadeOut(tween(130)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .heightIn(max = 700.dp)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 20.dp
+                ) {
+                    Column(Modifier.padding(18.dp).animateContentSize()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (page != "main") {
+                                IconButton(onClick = { page = "main" }) { Icon(Icons.Default.ArrowBack, null) }
+                            } else {
+                                Icon(Icons.Default.Settings, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(9.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(if (page == "main") "Settings" else settingsTitle(page), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text("MY VAULT", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, letterSpacing = 1.sp)
+                            }
+                            IconButton(onClick = onClose) { Icon(Icons.Default.Close, null) }
+                        }
+                        HorizontalDivider()
+                        Spacer(Modifier.height(10.dp))
+                        AnimatedContent(
+                            targetState = page,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + slideInHorizontally(tween(180)) { it / 12 }) togetherWith
+                                    (fadeOut(tween(100)) + slideOutHorizontally(tween(140)) { -it / 12 })
+                            },
+                            label = "settings-page"
+                        ) { target ->
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(max = 570.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                when (target) {
+                                    "main" -> {
+                                        SettingsCategoryRow(Icons.Default.Shield, "Security", "PIN, auto-lock and device protection") { page = "security" }
+                                        SettingsCategoryRow(Icons.Default.Palette, "Appearance", "System, OLED dark or light theme") { page = "appearance" }
+                                        SettingsCategoryRow(Icons.Default.FolderOpen, "Backup & Restore", "Manage encrypted .pvault backups") { page = "backup" }
+                                        SettingsCategoryRow(Icons.Default.VisibilityOff, "Privacy", "Clipboard and screen protection") { page = "privacy" }
+                                        SettingsCategoryRow(Icons.Default.Info, "About", "Version and app details") { page = "about" }
+                                        Spacer(Modifier.height(8.dp))
+                                        OutlinedButton(onClick = onLock, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.Lock, null)
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Lock vault now")
+                                        }
+                                    }
+                                    "security" -> {
+                                        Text("App access", fontWeight = FontWeight.SemiBold)
+                                        SettingsInfoRow(Icons.Default.Lock, "Four-digit PIN", "The only sign-in method. Password and fingerprint login are not used.")
+                                        OutlinedButton(onClick = { showChangePin = true }, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.Key, null)
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Change PIN")
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("Automatic lock", fontWeight = FontWeight.SemiBold)
+                                        Text("Choose when the vault locks after you leave the app.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        listOf(0 to "Immediately", 30 to "30 seconds", 60 to "1 minute", 300 to "5 minutes", -1 to "Never").forEach { (seconds, label) ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                                                autoLock = seconds
+                                                repository.setAutoLockSeconds(seconds)
+                                            }.padding(vertical = 4.dp)) {
+                                                RadioButton(selected = autoLock == seconds, onClick = {
+                                                    autoLock = seconds
+                                                    repository.setAutoLockSeconds(seconds)
+                                                })
+                                                Text(label, fontSize = 13.sp)
+                                            }
+                                        }
+                                        SettingsInfoRow(Icons.Default.Shield, "PIN recovery", "Use your encrypted .pvault backup and recovery phrase if you forget your PIN.")
+                                    }
+                                    "appearance" -> {
+                                        Text("Theme", fontWeight = FontWeight.SemiBold)
+                                        listOf("system" to "Follow phone", "oled" to "OLED black", "light" to "Light").forEach { (mode, label) ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onThemeChange(mode) }.padding(vertical = 5.dp)) {
+                                                RadioButton(selected = themeMode == mode, onClick = { onThemeChange(mode) })
+                                                Text(label, fontSize = 13.sp)
+                                            }
+                                        }
+                                        Text("The theme changes instantly and is saved on this device.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    "backup" -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(if (backupOk) Icons.Default.CheckCircle else Icons.Default.Info, null, tint = if (backupOk) AccentTeal else MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.width(9.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Encrypted backup", fontWeight = FontWeight.SemiBold)
+                                                Text(backupMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                            }
+                                        }
+                                        Button(onClick = onChooseBackupFolder, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.FolderOpen, null)
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Choose backup folder")
+                                        }
+                                        OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.Sync, null)
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Update backup now")
+                                        }
+                                        OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.Restore, null)
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Restore / change forgotten PIN")
+                                        }
+                                        SettingsInfoRow(Icons.Default.Lock, ".pvault format", "The original encrypted backup format is preserved.")
+                                    }
+                                    "privacy" -> {
+                                        Text("Clipboard clearing", fontWeight = FontWeight.SemiBold)
+                                        Text("Copied values are automatically cleared if the clipboard has not changed.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        listOf(15 to "15 seconds", 30 to "30 seconds", 60 to "1 minute", 0 to "Do not clear automatically").forEach { (seconds, label) ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                                                clipboardSeconds = seconds
+                                                repository.setClipboardClearSeconds(seconds)
+                                            }.padding(vertical = 4.dp)) {
+                                                RadioButton(selected = clipboardSeconds == seconds, onClick = {
+                                                    clipboardSeconds = seconds
+                                                    repository.setClipboardClearSeconds(seconds)
+                                                })
+                                                Text(label, fontSize = 13.sp)
+                                            }
+                                        }
+                                        SettingsInfoRow(Icons.Default.Smartphone, "Screen protection", "Screenshots and recent-app previews are blocked.")
+                                        SettingsInfoRow(Icons.Default.WifiOff, "Offline by design", "No network permission, cloud account or analytics.")
+                                    }
+                                    "about" -> {
+                                        SettingsInfoRow(Icons.Default.Shield, "MY VAULT", "Version 2.0.0")
+                                        SettingsInfoRow(Icons.Default.PhoneAndroid, "Local-first", "Your vault is stored encrypted on this device.")
+                                        SettingsInfoRow(Icons.Default.Lock, "Encryption", "AES-256-GCM local storage and Argon2id encrypted backups.")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (chosenCategory != null) TextButton(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    val cat = chosenCategory!!
-                    onSave(
-                        VaultEntry(
-                            id = initial?.id ?: java.util.UUID.randomUUID().toString(),
-                            category = cat,
-                            title = title.trim(),
-                            fields = fields.filterValues { it.isNotBlank() },
-                            createdAt = initial?.createdAt ?: System.currentTimeMillis(),
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                }
-            ) { Text("Save changes", color = Yellow, fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } }
-    )
+        }
+    }
 
-    if (showGenerator) {
-        AlertDialog(
-            onDismissRequest = { showGenerator = false },
-            containerColor = Panel2,
-            title = { Text("Password Generator", color = White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Text("Default pattern: special + uppercase + lowercase + number + random characters.", color = Muted, fontSize = 12.sp)
-                    Text(generated, color = Teal, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Length: " + length, color = White)
-                    Slider(length.toFloat(), { length = it.toInt() }, valueRange = 8f..32f, steps = 23)
-                    OutlinedButton(onClick = { generated = PasswordGenerator.generate(length) }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("Generate again")
-                    }
-                    Button(
-                        onClick = { fields = fields + ("password" to generated); showGenerator = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
-                    ) { Text("Use this password") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { fields = fields + ("password" to generated); showGenerator = false }) { Text("Use password", color = Yellow) } },
-            dismissButton = { TextButton(onClick = { showGenerator = false }) { Text("Cancel", color = Muted) } }
+    if (showChangePin) {
+        ChangePinDialog(
+            onDismiss = { showChangePin = false },
+            onChange = { current, next ->
+                onChangePin(current, next)
+                showChangePin = false
+            }
         )
     }
 }
 
+private fun settingsTitle(page: String): String = when (page) {
+    "security" -> "Security"
+    "appearance" -> "Appearance"
+    "backup" -> "Backup & Restore"
+    "privacy" -> "Privacy"
+    else -> "About"
+}
+
 @Composable
-private fun SettingsScreen(
-    backupMessage: String, backupOk: Boolean,
-    onChooseFolder: () -> Unit, onBackup: () -> Unit, onImport: () -> Unit,
-    onLock: () -> Unit,
-    biometricEnabled: Boolean,
-    onEnableBiometric: () -> Unit,
-    onDisableBiometric: () -> Unit,
-    onChangePassword: (String, String) -> Unit
+private fun SettingsCategoryRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
 ) {
-    var showChange by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+        }
+        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsInfoRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun ChangePinDialog(onDismiss: () -> Unit, onChange: (String, String) -> Unit) {
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    var reveal by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(20.dp))
-        Text("Settings", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Security, backup and app preferences", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(17.dp))
-        Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).padding(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Shield, null, tint = if (backupOk) Teal else Yellow, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Encrypted backup", color = White, fontWeight = FontWeight.Bold)
-                    Text(backupMessage, color = Muted, fontSize = 11.sp)
-                }
-                Icon(if (backupOk) Icons.Default.CheckCircle else Icons.Default.Info, null, tint = if (backupOk) Teal else Yellow)
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PinTextField("Current PIN", current) { current = it; error = "" }
+                PinTextField("New 4-digit PIN", next) { next = it; error = "" }
+                PinTextField("Confirm new PIN", confirm) { confirm = it; error = "" }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(11.dp))
-            Button(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)) {
-                Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Choose backup folder")
-            }
-            OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Sync, null); Spacer(Modifier.width(8.dp)); Text("Update encrypted backup")
-            }
-            OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Restore, null); Spacer(Modifier.width(8.dp)); Text("Import / restore backup")
-            }
-            Text("A single encrypted .pvault file is updated after changes. Keep a separate copy of the backup and recovery phrase.", color = Muted, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(13.dp))
-        SettingsRow(
-            Icons.Default.Fingerprint,
-            if (biometricEnabled) "Disable fingerprint unlock" else "Enable fingerprint unlock",
-            "Use Android biometric authentication to unlock"
-        ) {
-            if (biometricEnabled) onDisableBiometric() else onEnableBiometric()
-        }
-        SettingsRow(Icons.Default.Key, "Change master password", "Update the password used to unlock this vault") { showChange = true }
-        SettingsRow(Icons.Default.Timer, "Automatic lock", "Locks the vault after 60 seconds in the background") {}
-        SettingsRow(Icons.Default.Lock, "Lock vault now", "Clear the unlocked session") { onLock() }
-        Spacer(Modifier.height(8.dp))
-        Text("Privacy", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        SettingsRow(Icons.Default.WifiOff, "Offline by design", "No internet permission, account or cloud sync") {}
-        SettingsRow(Icons.Default.PhonelinkLock, "Screen protection", "Screenshots and recent-app previews are blocked") {}
-        SettingsRow(Icons.Default.ContentCopy, "Clipboard", "Copied data is cleared after 30 seconds if unchanged") {}
-    }
-    if (showChange) {
-        AlertDialog(
-            onDismissRequest = { showChange = false },
-            containerColor = Panel,
-            title = { Text("Change master password", color = White) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VaultPasswordField("Current master password", current, { current = it }, reveal)
-                    VaultPasswordField("New master password", next, { next = it }, reveal)
-                    VaultPasswordField("Confirm new password", confirm, { confirm = it }, reveal)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(reveal, { reveal = it }); Text("Show passwords", color = Muted, fontSize = 12.sp)
+        },
+        confirmButton = {
+            TextButton(
+                enabled = current.length == 4 && next.length == 4 && next == confirm && next != current,
+                onClick = {
+                    try {
+                        onChange(current, next)
+                    } catch (problem: Exception) {
+                        error = problem.message ?: "Could not change PIN."
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = current.isNotBlank() && next.length >= 10 && next == confirm,
-                    onClick = { onChangePassword(current, next); showChange = false; current = ""; next = ""; confirm = "" }
-                ) { Text("Update", color = Yellow) }
-            },
-            dismissButton = { TextButton(onClick = { showChange = false }) { Text("Cancel", color = Muted) } }
-        )
-    }
+            ) { Text("Update PIN") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
-private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, null, tint = Teal, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text(subtitle, color = Muted, fontSize = 11.sp)
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = Muted)
-    }
-}
-
-@Composable
-private fun StatCard(title: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
-    Row(modifier.background(Panel, RoundedCornerShape(17.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Teal, modifier = Modifier.size(26.dp))
+private fun StatCard(
+    title: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(17.dp)).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(25.dp))
         Spacer(Modifier.width(9.dp))
         Column {
-            Text(value, color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(title, color = Muted, fontSize = 11.sp)
+            Text(value, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
-private fun EmptyState(title: String, subtitle: String, icon: ImageVector) {
+private fun EmptyState(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(62.dp).clip(CircleShape).background(Panel2), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Yellow, modifier = Modifier.size(29.dp))
+        Box(Modifier.size(62.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(29.dp))
         }
         Spacer(Modifier.height(11.dp))
-        Text(title, color = White, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = Muted, fontSize = 12.sp)
+        Text(title, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
     }
 }
 
 @Composable
 private fun KeyLogo(size: Int) {
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .22f).dp)).background(Yellow), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape((size * .22f).dp))
+            .background(AccentYellow),
+        contentAlignment = Alignment.Center
+    ) {
         Icon(Icons.Default.Key, "MY VAULT", tint = Color(0xFF101010), modifier = Modifier.size((size * .62f).dp))
     }
 }
@@ -1051,38 +1702,32 @@ private fun CategoryIcon(category: String, size: Int) {
         "Wi-Fi Network" -> Icons.Default.Wifi
         else -> Icons.Default.Description
     }
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .26f).dp)).background(Panel2), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Teal, modifier = Modifier.size((size * .52f).dp))
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape((size * .26f).dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size((size * .52f).dp))
     }
 }
 
 @Composable
-private fun VaultInput(label: String, value: String, onValue: (String) -> Unit, secret: Boolean = false) {
+private fun VaultInput(
+    label: String,
+    value: String,
+    onValue: (String) -> Unit,
+    secret: Boolean = false
+) {
     OutlinedTextField(
-        value = value, onValueChange = onValue, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(), singleLine = label != "Notes",
+        value = value,
+        onValueChange = onValue,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = label != "Notes",
         minLines = if (label == "Notes") 3 else 1,
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        colors = fieldColors(), shape = RoundedCornerShape(13.dp)
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None
     )
 }
-
-@Composable
-private fun VaultPasswordField(label: String, value: String, onValue: (String) -> Unit, reveal: Boolean) {
-    OutlinedTextField(
-        value = value, onValueChange = onValue, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(), singleLine = true,
-        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-        colors = fieldColors(), shape = RoundedCornerShape(14.dp)
-    )
-}
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Yellow, unfocusedBorderColor = Color(0xFF465363),
-    focusedLabelColor = Yellow, unfocusedLabelColor = Muted,
-    cursorColor = Yellow, focusedTextColor = White, unfocusedTextColor = White
-)
 
 private fun fieldLabel(key: String): String = when (key) {
     "accountName" -> "Account holder name"
@@ -1107,4 +1752,5 @@ private fun fieldLabel(key: String): String = when (key) {
     else -> key.replaceFirstChar { it.uppercase() }
 }
 
-private fun maskAccount(value: String): String = if (value.length <= 4) "••••" else "•••• •••• " + value.takeLast(4)
+private fun maskAccount(value: String): String =
+    if (value.length <= 4) "••••" else "•••• •••• " + value.takeLast(4)
