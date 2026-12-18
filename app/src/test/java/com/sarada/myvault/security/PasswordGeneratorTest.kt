@@ -38,7 +38,7 @@ class PasswordGeneratorTest {
     @Test
     fun zeroCountsAreAllowedForDisabledCharacterTypes() {
         val password = PasswordGenerator.generate(
-            PasswordOptions(0, 8, 0, 0, symbolCount = 0)
+            PasswordOptions(0, 8, 0, 0)
         )
         assertEquals(8, password.length)
         assertTrue(password.all { it.isLowerCase() })
