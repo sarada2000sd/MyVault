@@ -1277,7 +1277,7 @@ private fun PasswordGeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Un
         }
     }
 
-    LaunchedEffect(Unit) { makePassword() }
+    LaunchedEffect(upper, lower, numbers, symbolsCount, symbolSet, excludeAmbiguous) { makePassword() }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
